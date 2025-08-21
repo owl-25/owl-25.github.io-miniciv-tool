@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>ミニミニ・シヴィ用ツール（盤面配置＋ナンバーセレクター）</title>
+<style>
+  :root { --size: 64px; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:#f7f7fb; color:#222; margin:0; padding:24px 12px; display:grid; place-items:start center; }
+  .wrap { width:min(760px, 94vw); display:grid; gap:24px; }
+  h2 { margin:.2rem 0 .6rem; font-size:18px; }
+  .card { background:#fff; border:1px solid #dce0ee; border-radius:12px; padding:16px; box-shadow:0 1px 0 rgba(0,0,0,.03); }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { cursor:pointer; border:1px solid #c7ccda; border-radius:8px; padding:9px 14px; background:#fff; font-weight:600; }
+  button:hover{ background:#f0f3ff; }
+  button:disabled{ opacity:.6; cursor:not-allowed; }
+  .pill { font-size:12px; padding:4px 8px; background:#eef1fb; border-radius:999px; }
+  .grid { display:grid; grid-template-columns: repeat(5, var(--size)); grid-auto-rows:var(--size); gap:8px; justify-content:center; }
+  .cell{ display:grid; place-items:center; font-size:22px; border-radius:10px; user-select:none; box-shadow:0 0 0 1px #d7dbe8 inset; }
+  .cell.white{ background:#fff; }
+  .cell.blocked{ background:#d7dbe8; color:transparent; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .seq { min-height:2.2em; line-height:1.8; word-wrap:break-word; }
+  .hint { font-size:12px; color:#5b6175; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .spacer { flex:1; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+
+    <!-- 1) ナンバーセレクター -->
+    <section class="card" id="selectorSection">
+      <h2>ナンバーセレクター（基準値のランダム変動）</h2>
+
+      <div class="row">
+        <div class="controls">
+          <button id="nextBtn">NEXT NUMBER</button>
+          <button id="allBtn">25回ぶん一気に</button>
+          <button id="resetSeq">リセット</button>
+          <label class="row">
+            <input type="checkbox" id="first12" />
+            <span>1回目は「12」で固定</span>
+          </label>
+        </div>
+        <div class="spacer"></div>
+        <span class="pill"><span id="count">0</span>/25</span>
+        <span class="pill">残り: <span id="remain">25</span></span>
+      </div>
+
+      <div class="mono seq" id="output">（ここに出力されます）</div>
+      <div class="hint mono" id="poolView">残り（未使用）: 1, 2, …, 25</div>
+      <div class="hint">「NEXT NUMBER」は1つずつ、<b>25回ぶん一気に</b>は全てをすぐに表示。25個出たら自動で停止します。<br>
+      ※残り一覧は常に昇順表示です。</div>
+    </section>
+
+    <!-- 2) 盤面のランダム配置（白マスに5〜20） -->
+    <section class="card">
+      <h2>盤面：白マスに 5〜20 を重複なく配置</h2>
+      <div class="controls">
+        <button id="fill">ランダムに配置</button>
+        <button id="clear">クリア</button>
+      </div>
+      <div id="board" class="grid" aria-label="5x5 board">
+        <!-- 1行目 -->
+        <div class="cell blocked"></div><div class="cell white"></div><div class="cell white"></div><div class="cell white"></div><div class="cell blocked"></div>
+        <!-- 2行目 -->
+        <div class="cell white"></div><div class="cell blocked"></div><div class="cell white"></div><div class="cell blocked"></div><div class="cell white"></div>
+        <!-- 3行目 -->
+        <div class="cell white"></div><div class="cell white"></div><div class="cell blocked"></div><div class="cell white"></div><div class="cell white"></div>
+        <!-- 4行目 -->
+        <div class="cell white"></div><div class="cell blocked"></div><div class="cell white"></div><div class="cell blocked"></div><div class="cell white"></div>
+        <!-- 5行目 -->
+        <div class="cell blocked"></div><div class="cell white"></div><div class="cell white"></div><div class="cell white"></div><div class="cell blocked"></div>
+      </div>
+      <div class="hint">白マスは16個 → 数字5〜20（16個）がちょうど入ります。長押しで白⇔灰の切替も可能。</div>
+    </section>
+
+  </div>
+
+<script>
+  /* ========= 共通ユーティリティ ========= */
+  function shuffle(arr){
+    for(let i=arr.length-1;i>0;i--){
+      const j=Math.floor(Math.random()*(i+1));
+      [arr[i],arr[j]]=[arr[j],arr[i]];
+    }
+    return arr;
+  }
+
+  /* ========= 1) ナンバーセレクター ========= */
+  const outEl   = document.getElementById('output');
+  const poolView= document.getElementById('poolView');
+  const countEl = document.getElementById('count');
+  const remainEl= document.getElementById('remain');
+  const nextBtn = document.getElementById('nextBtn');
+  const allBtn  = document.getElementById('allBtn');
+  const resetSeqBtn = document.getElementById('resetSeq');
+  const first12Chk  = document.getElementById('first12');
+
+  let pool = [];
+  let history = [];
+
+  function initSelector(){
+    pool = Array.from({length:25}, (_,i)=>i+1);
+    history = [];
+    updateDisplay();
+    nextBtn.disabled = false;
+    allBtn .disabled = false;
+    first12Chk.disabled = false; // 1回目を出すまで切替OK
+    outEl.textContent = '（ここに出力されます）';
+  }
+  initSelector();
+
+  // ★修正ポイント：プール自体はシャッフルしない。取り出す1個だけランダムに選ぶ
+  function takeOne(){
+    if(history.length===0 && first12Chk.checked){
+      history.push(12);
+      pool.splice(pool.indexOf(12),1);
+      first12Chk.disabled = true;
+      return;
+    }
+    if(pool.length===0) return;
+
+    const idx = Math.floor(Math.random() * pool.length); // ランダムな位置
+    const picked = pool.splice(idx, 1)[0];               // そこで1個だけ取り出す
+    history.push(picked);
+
+    if(history.length>0) first12Chk.disabled = true;
+  }
+
+  function drawNext(){
+    if(history.length>=25) return;
+    takeOne();
+    updateDisplay();
+  }
+
+  function drawAll(){
+    while(history.length<25) takeOne();
+    updateDisplay();
+  }
+
+  function updateDisplay(){
+    countEl.textContent  = String(history.length);
+    remainEl.textContent = String(25 - history.length);
+    outEl.textContent    = history.length
+      ? (history.join(', ') + (history.length===25 ? ', END' : ''))
+      : '（ここに出力されます）';
+
+    // ★常に昇順で残りを表示（表示用に pool をコピーして sort）
+    poolView.textContent = '残り（未使用）: ' + (pool.length ? pool.slice().sort((a,b)=>a-b).join(', ') : 'なし');
+
+    const done = history.length===25;
+    nextBtn.disabled = done;
+    allBtn.disabled  = done;
+  }
+
+  nextBtn.addEventListener('click', drawNext);
+  allBtn.addEventListener('click', drawAll);
+  resetSeqBtn.addEventListener('click', initSelector);
+
+  /* ========= 2) 盤面ランダム配置（5〜20） ========= */
+  function range5to20(){ const a=[]; for(let n=5;n<=20;n++) a.push(n); return a; }
+
+  const board = document.getElementById('board');
+  const whiteCells = Array.from(board.querySelectorAll('.cell.white'));
+  const btnFill  = document.getElementById('fill');
+  const btnClear = document.getElementById('clear');
+
+  btnFill.addEventListener('click', ()=>{
+    const nums = shuffle(range5to20().slice());
+    whiteCells.forEach((cell,i)=>{ cell.textContent = nums[i]; });
+  });
+  btnClear.addEventListener('click', ()=> whiteCells.forEach(c=>c.textContent=''));
+
+  // おまけ：長押しで白⇔灰の切替
+  let pressTimer;
+  board.addEventListener('mousedown',(e)=>{
+    if(!e.target.classList.contains('cell')) return;
+    pressTimer=setTimeout(()=>toggleCell(e.target),450);
+  });
+  ['mouseup','mouseleave','touchend','touchcancel'].forEach(ev=>{
+    board.addEventListener(ev,()=>clearTimeout(pressTimer));
+  });
+  function toggleCell(el){
+    if(el.classList.contains('white')){
+      el.classList.remove('white'); el.classList.add('blocked'); el.textContent='';
+    }else if(el.classList.contains('blocked')){
+      el.classList.remove('blocked'); el.classList.add('white');
+    }
+  }
+</script>
+</body>
+</html>
